@@ -108,7 +108,8 @@ export function RoomPage() {
       if (caught instanceof DOMException && caught.name === "AbortError") return;
       setSchedule(null);
       setAvailability(null);
-      setError(friendlyApiError(caught instanceof ApiError ? caught.status : undefined));
+      setError(caught instanceof ApiError && caught.code === "date_out_of_range"
+        ? caught.message : friendlyApiError(caught instanceof ApiError ? caught.status : undefined));
     } finally {
       setLoading(false);
     }

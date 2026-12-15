@@ -19,6 +19,10 @@ def normalize_venue(raw: str) -> VenueResult:
     # formatting while retaining the untouched value in venue_raw.
     if len(normalized) >= 2 and normalized.startswith('"') and normalized.endswith('"'):
         normalized = normalized[1:-1].strip()
+    # Some rows prefix a real room with a stray apostrophe or slashes ('LT19A,
+    # //S4-SR1, /LT4). Left alone, they become separate rooms and the real room
+    # looks free while it is booked.
+    normalized = normalized.lstrip("'/").strip()
     if not normalized:
         venue_type = "none"
     elif normalized in ONLINE_VALUES:

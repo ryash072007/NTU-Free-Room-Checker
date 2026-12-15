@@ -2,14 +2,25 @@ import { ApiError } from "../api/client";
 import type { FreeRoomsResponse, LocationRoomsResponse, RoomAvailabilityResponse, RoomScheduleResponse, RoomSearchResponse } from "../api/types";
 import { cachedJson } from "./cache";
 import { evaluateRoom, locationItem } from "./evaluator";
-import type { StaticDay, StaticLocations, StaticRooms } from "./types";
+import type { StaticDay, StaticLocations, StaticManifest, StaticRooms } from "./types";
 
 const DATA = "/data";
 const rooms = (signal?: AbortSignal) => cachedJson<StaticRooms>(`${DATA}/rooms.json`, signal);
 const locations = (signal?: AbortSignal) => cachedJson<StaticLocations>(`${DATA}/locations.json`, signal);
+const longDate = (value: string) => new Intl.DateTimeFormat("en-SG", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+  .format(new Date(`${value}T00:00:00Z`));
+const outOfRange = async (date: string, signal?: AbortSignal) => {
+  const manifest = await cachedJson<StaticManifest>(`${DATA}/manifest.json`, signal).catch((error) => {
+    if (error instanceof DOMException) throw error;
+    return null;
+  });
+  if (!manifest || (date >= manifest.first_supported_date && date <= manifest.last_supported_date)) return null;
+  return new ApiError(503, "date_out_of_range",
+    `No timetable for this date. Semester ${manifest.semester} data covers ${longDate(manifest.first_supported_date)} to ${longDate(manifest.last_supported_date)}.`);
+};
 const day = async (date: string, signal?: AbortSignal) => {
   try { return await cachedJson<StaticDay>(`${DATA}/days/${date}.json`, signal); }
-  catch (error) { if (error instanceof DOMException) throw error; throw new ApiError(503, "static_data_unavailable", "Timetable data is unavailable for this date."); }
+  catch (error) { if (error instanceof DOMException) throw error; throw await outOfRange(date, signal) ?? new ApiError(503, "static_data_unavailable", "Timetable data is unavailable for this date."); }
 };
 const canonical = (value: string) => value.trim().toUpperCase();
 

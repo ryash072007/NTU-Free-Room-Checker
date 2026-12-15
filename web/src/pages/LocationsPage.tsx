@@ -22,6 +22,7 @@ interface BrowseResult {
 }
 
 function errorMessage(error: unknown) {
+  if (error instanceof ApiError && error.code === "date_out_of_range") return error.message;
   return error instanceof ApiError && error.status === 503
     ? "Timetable database is currently unavailable."
     : "Room availability could not be loaded. Please try again.";
