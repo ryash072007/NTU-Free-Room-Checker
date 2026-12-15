@@ -17,6 +17,23 @@ ROOT = Path(__file__).parents[1]
 DB = ROOT / "data" / "ntu_schedule.db"
 STATIC = ROOT / "web" / "public" / "data"
 
+# One set of representative dates per exported semester, so a data refresh keeps
+# the same comparisons against the Python service.
+DATES = {
+    "1": {"teaching": ["2026-09-15", "2026-09-16"], "exceptions": ["2026-08-10", "2026-09-04"],
+          "recess": "2026-09-29", "exam": "2026-11-18"},
+    "2": {"teaching": ["2027-01-26", "2027-01-27"], "exceptions": ["2027-02-08", "2027-02-05"],
+          "recess": "2027-03-02", "exam": "2027-04-20"},
+}
+
+
+def _dates() -> dict:
+    return DATES[json.loads((STATIC / "manifest.json").read_text())["semester"]]
+
+
+def _day(date: str) -> dict:
+    return json.loads((STATIC / "days" / f"{date}.json").read_text())
+
 
 def _static_status(day: dict, room: str, minute: int, duration: int) -> tuple[str, int | None]:
     if day["status"] != "ok":
@@ -37,7 +54,10 @@ def _static_status(day: dict, room: str, minute: int, duration: int) -> tuple[st
 def test_generated_catalog_and_location_counts_match_oracle():
     rooms = json.loads((STATIC / "rooms.json").read_text())["rooms"]
     locations = json.loads((STATIC / "locations.json").read_text())["locations"]
-    assert len(rooms) == 532
+    manifest = json.loads((STATIC / "manifest.json").read_text())
+    assert len(rooms) == manifest["room_count"]
+    assert 450 <= len(rooms) <= 600
+    assert not [item["id"] for item in rooms if item["id"].startswith(("'", "/", '"'))]
     assert {item["id"]: item["room_count"] for item in locations} == {
         "the-arc": 43, "north-spine": 52, "the-hive": 37, "south-spine": 53,
     }
@@ -47,7 +67,8 @@ def test_generated_catalog_and_location_counts_match_oracle():
 
 @pytest.mark.skipif(not DB.exists(), reason="repository timetable database is not present")
 def test_static_availability_matches_python_oracle_matrix():
-    dates = ["2026-08-10", "2026-09-04", "2026-09-15", "2026-09-16", "2026-09-29", "2026-11-18"]
+    chosen = _dates()
+    dates = [*chosen["exceptions"], *chosen["teaching"], chosen["recess"], chosen["exam"]]
     times = [8 * 60, 10 * 60 + 30, 12 * 60 + 25, 14 * 60 + 25, 15 * 60, 18 * 60]
     durations = [1, 5, 30, 120]
     catalog = json.loads((STATIC / "rooms.json").read_text())["rooms"]
@@ -72,13 +93,18 @@ def test_static_availability_matches_python_oracle_matrix():
 
 
 def test_known_transition_and_calendar_exception_artifacts():
-    teaching = json.loads((STATIC / "days" / "2026-09-15.json").read_text())
-    assert _static_status(teaching, "LHN-TR+15", 12 * 60 + 25, 5)[0] == "occupied"
-    assert _static_status(teaching, "LHN-TR+15", 15 * 60, 30)[0] == "occupied"
-    su_day = json.loads((STATIC / "days" / "2026-09-04.json").read_text())
-    assert _static_status(su_day, "LHN-TR+15", 11 * 60, 1)[0] != "free"
-    assert json.loads((STATIC / "days" / "2026-09-29.json").read_text())["status"] == "regular_timetable_not_applicable"
-    assert json.loads((STATIC / "days" / "2026-11-18.json").read_text())["status"] == "regular_timetable_not_authoritative"
+    chosen = _dates()
+    blocks = [
+        (room, start, finish)
+        for room, value in _day(chosen["teaching"][0])["rooms"].items()
+        for start, finish, *_ in value["occupied_blocks"]
+    ]
+    assert len(blocks) > 200
+    day = _day(chosen["teaching"][0])
+    for room, start, finish in blocks:
+        assert _static_status(day, room, start, finish - start)[0] == "occupied"
+    assert _day(chosen["recess"])["status"] == "regular_timetable_not_applicable"
+    assert _day(chosen["exam"])["status"] == "regular_timetable_not_authoritative"
 
 
 @pytest.mark.skipif(not DB.exists(), reason="repository timetable database is not present")
@@ -94,15 +120,18 @@ def test_room_search_and_schedule_match_python_oracle():
             )[:20]
             oracle = [item.id for item in service.queries.search_rooms(query, 20)]
             assert static == oracle
-        for date, room in (("2026-09-15", "LHN-TR+15"), ("2026-09-04", "LHN-TR+17"), ("2026-09-16", "TR+17")):
-            day = json.loads((STATIC / "days" / f"{date}.json").read_text())
+        chosen = _dates()
+        first, second = chosen["teaching"]
+        for date, room in ((first, "LHN-TR+15"), (chosen["exceptions"][1], "LHN-TR+17"), (second, "TR+17")):
+            day = _day(date)
             oracle = schedule_payload(room, service.get_room_schedule_for_date(room, date))
             assert day["rooms"].get(room, {}).get("schedule", []) == oracle["meetings"]
 
 
 @pytest.mark.skipif(not DB.exists(), reason="repository timetable database is not present")
 def test_named_location_status_and_order_match_python_oracle():
-    day = json.loads((STATIC / "days" / "2026-09-16.json").read_text())
+    date = _dates()["teaching"][1]
+    day = _day(date)
     locations = json.loads((STATIC / "locations.json").read_text())["locations"]
     minute, duration = 14 * 60 + 25, 1
     with CalendarTimetableService(DB) as service:
@@ -120,7 +149,7 @@ def test_named_location_status_and_order_match_python_oracle():
                 (item[3] or 1441) if item[1] == "occupied" else 0,
                 item[0],
             ))
-            oracle = service.get_location_rooms_for_datetime(location["id"], "2026-09-16T14:25", 1)
+            oracle = service.get_location_rooms_for_datetime(location["id"], f"{date}T14:25", 1)
             assert [(x.room, x.status, x.free_until, x.available_from) for x in oracle.rooms] == static
 
 

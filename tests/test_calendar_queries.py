@@ -240,6 +240,10 @@ def test_real_dataset_transition_and_gap_verification() -> None:
         pytest.skip("Production database data/ntu_schedule.db not found")
 
     with CalendarTimetableService(db_path) as service:
+        if service.get_room_availability_for_datetime(
+            "LHN-TR+15", "2026-09-15T12:25", 5
+        ).status == "normalized_timetable_unavailable":
+            pytest.skip("These known bookings are from Semester 1; the local database holds another term")
         for check_time in ["12:25", "14:25", "16:25"]:
             avail = service.get_room_availability_for_datetime(
                 "LHN-TR+15", f"2026-09-15T{check_time}", 5
